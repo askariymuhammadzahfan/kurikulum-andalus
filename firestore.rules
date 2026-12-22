@@ -1,0 +1,300 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Global Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'askariymuhammadzahfan@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isAuthorizedTeacher() {
+      return isVerified() && exists(/databases/$(database)/documents/teachers/$(request.auth.uid));
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidJenjang(val) {
+      return val is string && (val == 'SMP' || val == 'SMA' || val == 'IL');
+    }
+
+    function isValidStatus(val) {
+      return val is string && (val == 'tercatat' || val == 'dibina' || val == 'selesai');
+    }
+
+    function countChecked(data) {
+      return (data.v1_seragamAtas ? 1 : 0) +
+        (data.v2_celanaSeragam ? 1 : 0) +
+        (data.v3_sepatuKausKaki ? 1 : 0) +
+        (data.v4_songkokHitam ? 1 : 0) +
+        (data.v5_rambutRapih ? 1 : 0);
+    }
+
+    // ---------- Validation Blueprints ----------
+    function isValidUserProfile(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        data.uid == expectedUid &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.role is string && (data.role == 'admin' || data.role == 'guru') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'label', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'label', 'createdAt']) &&
+        data.uid == expectedUid &&
+        isValidId(data.uid) &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 120 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTeacherRecord(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'jabatan', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'jabatan', 'addedBy', 'createdAt']) &&
+        data.uid == expectedUid &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.jabatan is string && data.jabatan.size() <= 80 &&
+        data.addedBy is string && isValidId(data.addedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['nis', 'nama', 'kelas', 'jenjang', 'waliKelas', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['nis', 'nama', 'kelas', 'jenjang', 'waliKelas', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.nis is string && data.nis.size() >= 1 && data.nis.size() <= 40 &&
+        data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 120 &&
+        data.kelas is string && data.kelas.size() >= 1 && data.kelas.size() <= 20 &&
+        isValidJenjang(data.jenjang) &&
+        data.waliKelas is string && data.waliKelas.size() <= 120 &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidViolation(data) {
+      return data.keys().hasAll([
+          'tanggal', 'nis', 'nama', 'kelas', 'jenjang', 'waliKelas',
+          'v1_seragamAtas', 'a1_seragamAtas',
+          'v2_celanaSeragam', 'a2_celanaSeragam',
+          'v3_sepatuKausKaki', 'a3_sepatuKausKaki',
+          'v4_songkokHitam', 'a4_songkokHitam',
+          'v5_rambutRapih', 'a5_rambutRapih',
+          'jumlahPelanggaran', 'catatan', 'status',
+          'ownerId', 'pelaporNama', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tanggal', 'nis', 'nama', 'kelas', 'jenjang', 'waliKelas',
+          'v1_seragamAtas', 'a1_seragamAtas',
+          'v2_celanaSeragam', 'a2_celanaSeragam',
+          'v3_sepatuKausKaki', 'a3_sepatuKausKaki',
+          'v4_songkokHitam', 'a4_songkokHitam',
+          'v5_rambutRapih', 'a5_rambutRapih',
+          'jumlahPelanggaran', 'catatan', 'status',
+          'ownerId', 'pelaporNama', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidDateString(data.tanggal) &&
+        data.nis is string && data.nis.size() >= 1 && data.nis.size() <= 40 &&
+        data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 120 &&
+        data.kelas is string && data.kelas.size() >= 1 && data.kelas.size() <= 20 &&
+        isValidJenjang(data.jenjang) &&
+        data.waliKelas is string && data.waliKelas.size() <= 120 &&
+        data.v1_seragamAtas is bool &&
+        data.a1_seragamAtas is string && data.a1_seragamAtas.size() <= 300 &&
+        data.v2_celanaSeragam is bool &&
+        data.a2_celanaSeragam is string && data.a2_celanaSeragam.size() <= 300 &&
+        data.v3_sepatuKausKaki is bool &&
+        data.a3_sepatuKausKaki is string && data.a3_sepatuKausKaki.size() <= 300 &&
+        data.v4_songkokHitam is bool &&
+        data.a4_songkokHitam is string && data.a4_songkokHitam.size() <= 300 &&
+        data.v5_rambutRapih is bool &&
+        data.a5_rambutRapih is string && data.a5_rambutRapih.size() <= 300 &&
+        data.jumlahPelanggaran is int &&
+        data.jumlahPelanggaran >= 1 &&
+        data.jumlahPelanggaran <= 5 &&
+        data.jumlahPelanggaran == countChecked(data) &&
+        data.catatan is string && data.catatan.size() <= 500 &&
+        isValidStatus(data.status) &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.pelaporNama is string && data.pelaporNama.size() >= 1 && data.pelaporNama.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ---------- /users (PII isolated) ----------
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().role == 'guru' || isBootstrappedAdmin());
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // ---------- /admins ----------
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isValidAdminRecord(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidAdminRecord(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['label']) &&
+        isAdmin();
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // ---------- /teachers ----------
+    match /teachers/{teacherId} {
+      allow get: if isSignedIn() && isValidId(teacherId) && (isOwner(teacherId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() &&
+        isValidId(teacherId) &&
+        isValidTeacherRecord(incoming(), teacherId) &&
+        incoming().addedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if isVerified() &&
+        isValidId(teacherId) &&
+        isValidTeacherRecord(incoming(), teacherId) &&
+        incoming().uid == existing().uid &&
+        incoming().addedBy == existing().addedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'jabatan']) &&
+        isAdmin();
+      allow delete: if isValidId(teacherId) && isAdmin();
+    }
+
+    // ---------- /students ----------
+    match /students/{studentId} {
+      allow get: if isSignedIn() && isValidId(studentId) &&
+        (existing().ownerId == request.auth.uid || isAdmin() || isAuthorizedTeacher());
+      allow list: if isSignedIn() &&
+        (existing().ownerId == request.auth.uid || isAdmin() || isAuthorizedTeacher());
+      allow create: if isVerified() &&
+        isValidId(studentId) &&
+        isValidStudent(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(studentId) &&
+        isValidStudent(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['nis', 'nama', 'kelas', 'jenjang', 'waliKelas', 'updatedAt'])) ||
+          ((existing().ownerId == request.auth.uid || isAuthorizedTeacher()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['nis', 'nama', 'kelas', 'jenjang', 'waliKelas', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(studentId) &&
+        (isAdmin() || existing().ownerId == request.auth.uid);
+    }
+
+    // ---------- /violations ----------
+    match /violations/{violationId} {
+      allow get: if isSignedIn() && isValidId(violationId) &&
+        (existing().ownerId == request.auth.uid || isAdmin() || isAuthorizedTeacher());
+      allow list: if isSignedIn() &&
+        (existing().ownerId == request.auth.uid || isAdmin() || isAuthorizedTeacher());
+      allow create: if isVerified() &&
+        isValidId(violationId) &&
+        isValidViolation(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(violationId) &&
+        isValidViolation(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'tanggal', 'nis', 'nama', 'kelas', 'jenjang', 'waliKelas',
+            'v1_seragamAtas', 'a1_seragamAtas',
+            'v2_celanaSeragam', 'a2_celanaSeragam',
+            'v3_sepatuKausKaki', 'a3_sepatuKausKaki',
+            'v4_songkokHitam', 'a4_songkokHitam',
+            'v5_rambutRapih', 'a5_rambutRapih',
+            'jumlahPelanggaran', 'catatan', 'status', 'pelaporNama', 'updatedAt'
+          ])) ||
+          ((existing().ownerId == request.auth.uid || isAuthorizedTeacher()) &&
+            existing().status != 'selesai' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'tanggal', 'nis', 'nama', 'kelas', 'jenjang', 'waliKelas',
+              'v1_seragamAtas', 'a1_seragamAtas',
+              'v2_celanaSeragam', 'a2_celanaSeragam',
+              'v3_sepatuKausKaki', 'a3_sepatuKausKaki',
+              'v4_songkokHitam', 'a4_songkokHitam',
+              'v5_rambutRapih', 'a5_rambutRapih',
+              'jumlahPelanggaran', 'catatan', 'status', 'updatedAt'
+            ]))
+        );
+      allow delete: if isVerified() && isValidId(violationId) &&
+        (isAdmin() || (existing().ownerId == request.auth.uid && existing().status != 'selesai'));
+    }
+  }
+}

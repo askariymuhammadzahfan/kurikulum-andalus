@@ -1,0 +1,311 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna guru atau administrator kurikulum yang menyimpan informasi akun pribadi.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID pengguna.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nama tampilan guru atau admin.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Alamat email Google terverifikasi (PII).",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "guru"],
+          "description": "Peran pengguna dalam sistem."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan profil dari server timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir dari server timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Penanda hak akses administrator kurikulum.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "label", "createdAt"]
+    },
+    "AuthorizedTeacher": {
+      "title": "AuthorizedTeacher",
+      "description": "Daftar UID guru piket atau kurikulum yang diberi izin mengelola data santri dan log bersama.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "jabatan": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "addedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "jabatan", "addedBy", "createdAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Data induk santri Pesantren Islam Internasional Al Andalus untuk otomatisasi nama, kelas, dan wali kelas.",
+      "type": "object",
+      "properties": {
+        "nis": {
+          "type": "string",
+          "description": "Nomor Induk Santri.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "nama": {
+          "type": "string",
+          "description": "Nama lengkap santri.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "kelas": {
+          "type": "string",
+          "description": "Nama kelas santri (misal: 7-A, 10-B, IL-B).",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "jenjang": {
+          "type": "string",
+          "enum": ["SMP", "SMA", "IL"],
+          "description": "Jenjang pendidikan santri."
+        },
+        "waliKelas": {
+          "type": "string",
+          "description": "Nama wali kelas santri (opsional).",
+          "maxLength": 120
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID pengguna yang mengunggah atau memiliki data santri ini.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["nis", "nama", "kelas", "jenjang", "waliKelas", "ownerId", "createdAt", "updatedAt"]
+    },
+    "UniformViolation": {
+      "title": "UniformViolation",
+      "description": "Catatan harian pelanggaran seragam santri dengan 5 kategori pelanggaran dan 5 kolom alasan masing-masing.",
+      "type": "object",
+      "properties": {
+        "tanggal": {
+          "type": "string",
+          "description": "Tanggal pelanggaran dalam format YYYY-MM-DD.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "nis": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "nama": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "kelas": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "jenjang": {
+          "type": "string",
+          "enum": ["SMP", "SMA", "IL"]
+        },
+        "waliKelas": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "v1_seragamAtas": {
+          "type": "boolean",
+          "description": "Tidak mengenakan seragam atas."
+        },
+        "a1_seragamAtas": {
+          "type": "string",
+          "description": "Alasan tidak mengenakan seragam atas.",
+          "maxLength": 300
+        },
+        "v2_celanaSeragam": {
+          "type": "boolean",
+          "description": "Tidak mengenakan celana seragam."
+        },
+        "a2_celanaSeragam": {
+          "type": "string",
+          "description": "Alasan tidak mengenakan celana seragam.",
+          "maxLength": 300
+        },
+        "v3_sepatuKausKaki": {
+          "type": "boolean",
+          "description": "Tidak bersepatu + kaus kaki sekolah."
+        },
+        "a3_sepatuKausKaki": {
+          "type": "string",
+          "description": "Alasan tidak bersepatu + kaus kaki sekolah.",
+          "maxLength": 300
+        },
+        "v4_songkokHitam": {
+          "type": "boolean",
+          "description": "Tidak bersongkok hitam polos."
+        },
+        "a4_songkokHitam": {
+          "type": "string",
+          "description": "Alasan tidak bersongkok hitam polos.",
+          "maxLength": 300
+        },
+        "v5_rambutRapih": {
+          "type": "boolean",
+          "description": "Tidak berambut rapih."
+        },
+        "a5_rambutRapih": {
+          "type": "string",
+          "description": "Alasan tidak berambut rapih.",
+          "maxLength": 300
+        },
+        "jumlahPelanggaran": {
+          "type": "integer",
+          "description": "Total jenis pelanggaran dalam satu catatan (1 sampai 5)."
+        },
+        "catatan": {
+          "type": "string",
+          "description": "Catatan tindak lanjut bagian kurikulum.",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["tercatat", "dibina", "selesai"],
+          "description": "Status penanganan pelanggaran."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID guru pencatat.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pelaporNama": {
+          "type": "string",
+          "description": "Nama guru pencatat (tanpa email PII).",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tanggal",
+        "nis",
+        "nama",
+        "kelas",
+        "jenjang",
+        "waliKelas",
+        "v1_seragamAtas",
+        "a1_seragamAtas",
+        "v2_celanaSeragam",
+        "a2_celanaSeragam",
+        "v3_sepatuKausKaki",
+        "a3_sepatuKausKaki",
+        "v4_songkokHitam",
+        "a4_songkokHitam",
+        "v5_rambutRapih",
+        "a5_rambutRapih",
+        "jumlahPelanggaran",
+        "catatan",
+        "status",
+        "ownerId",
+        "pelaporNama",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Profil pribadi pengguna (berisi email PII, hanya dapat diakses pemilik dan admin)."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "AdminRecord" },
+      "description": "Daftar UID administrator kurikulum."
+    },
+    "/teachers/{teacherId}": {
+      "schema": { "$ref": "AuthorizedTeacher" },
+      "description": "Daftar UID guru resmi yang diizinkan mengelola data bersama."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "Student" },
+      "description": "Database induk santri Pesantren Islam Internasional Al Andalus."
+    },
+    "/violations/{violationId}": {
+      "schema": { "$ref": "UniformViolation" },
+      "description": "Log pencatatan pelanggaran seragam santri beserta alasan dan status pembinaan."
+    }
+  }
+}

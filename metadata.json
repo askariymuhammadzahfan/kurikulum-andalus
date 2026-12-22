@@ -1,0 +1,8 @@
+{
+  "name": "Remix Administrasi Pelanggaran Seragam Al Andalus",
+  "description": "Aplikasi pencatatan pelanggaran seragam santri Bagian Kurikulum Pesantren Islam Internasional Al Andalus dengan penyimpanan cloud dan ekspor laporan Excel (.xlsx).",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
