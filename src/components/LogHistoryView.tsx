@@ -9,10 +9,7 @@ import {
 
 interface LogHistoryViewProps {
   violations: ViolationRecord[];
-  currentUserId: string;
   isAdmin: boolean;
-  isAuthorizedTeacher: boolean;
-  isGoogleSignedIn: boolean;
   onEdit: (record: ViolationRecord) => void;
   onStatusChange: (id: string, status: ViolationStatus) => Promise<void>;
   onDelete: (record: ViolationRecord) => Promise<void>;
@@ -36,10 +33,7 @@ function ViolationCell({ flag, reason }: { flag: boolean; reason: string }) {
 
 export function LogHistoryView({
   violations,
-  currentUserId,
   isAdmin,
-  isAuthorizedTeacher: _isAuthorizedTeacher,
-  isGoogleSignedIn,
   onEdit,
   onStatusChange,
   onDelete,
@@ -226,9 +220,7 @@ export function LogHistoryView({
             <tbody className="divide-y divide-[#EEF1EF] text-sm align-top">
               {filtered.map((row) => {
                 const canModify = isAdmin || row.status !== 'selesai';
-                const canDelete =
-                  isGoogleSignedIn &&
-                  (isAdmin || (row.ownerId === currentUserId && row.status !== 'selesai'));
+                const canDelete = isAdmin;
 
                 return (
                   <tr key={row.id} className="hover:bg-[#F9FAF9] transition-colors">

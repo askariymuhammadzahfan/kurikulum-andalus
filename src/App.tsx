@@ -1,20 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   BarChart3,
   CheckCircle2,
   ClipboardList,
   Download,
   FileSpreadsheet,
+  KeyRound,
   Lock,
-  LogIn,
-  LogOut,
   Menu,
   ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
-import { auth, loginWithGoogle, logoutUser, testConnection } from './firebase';
+import { testConnection } from './firebase';
 import {
   getTodayLocalDate,
   type NavTab,
@@ -24,6 +22,10 @@ import {
   type ViolationRecord,
   type ViolationStatus,
 } from './types';
+import {
+  isAdminSessionUnlocked,
+  setAdminSessionUnlocked,
+} from './utils/adminAuth';
 import { exportViolationsExcel } from './utils/excel';
 import { formatAppError } from './utils/errorMessage';
 import {
@@ -31,14 +33,12 @@ import {
   deleteStudentById,
   deleteStudentsBatch,
   deleteViolationById,
-  ensureUserAccess,
   fetchStudents,
   fetchViolations,
   importStudentsBatch,
   updateViolation,
   updateViolationStatus,
   upsertStudent,
-  type AccessContext,
 } from './utils/firestoreService';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginView } from './components/LoginView';
@@ -47,15 +47,12 @@ import { ViolationFormView } from './components/ViolationFormView';
 import { LogHistoryView } from './components/LogHistoryView';
 import { RecapView } from './components/RecapView';
 import { StudentsView } from './components/StudentsView';
-import { RolesView } from './components/RolesView';
-import { ROLE_META } from './utils/roles';
 
-const NAV_ITEMS: { id: NavTab; label: string; icon: typeof ClipboardList; requiresGoogle?: boolean }[] = [
+const NAV_ITEMS: { id: NavTab; label: string; icon: typeof ClipboardList; requiresAdmin?: boolean }[] = [
   { id: 'catat', label: 'Catat Pelanggaran', icon: ClipboardList },
   { id: 'riwayat', label: 'Data Tercatat', icon: FileSpreadsheet },
   { id: 'rekap', label: 'Rekapitulasi', icon: BarChart3 },
-  { id: 'santri', label: 'Data Santri', icon: Users, requiresGoogle: true },
-  { id: 'peran', label: 'Akses & Peran', icon: ShieldCheck, requiresGoogle: true },
+  { id: 'santri', label: 'Data Santri', icon: Users, requiresAdmin: true },
 ];
 
 interface ToastState {
@@ -64,12 +61,9 @@ interface ToastState {
 }
 
 function WorkspaceApp() {
-  const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
-  const [access, setAccess] = useState<AccessContext | null>(null);
+  const [isAdmin, setIsAdmin] = useState(() => isAdminSessionUnlocked());
   const [activeTab, setActiveTab] = useState<NavTab>('catat');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
 
   const [students, setStudents] = useState<StudentRecord[]>([]);
   const [violations, setViolations] = useState<ViolationRecord[]>([]);
@@ -82,27 +76,6 @@ function WorkspaceApp() {
     window.setTimeout(() => {
       setToast((prev) => (prev?.message === message ? null : prev));
     }, 4200);
-  }, []);
-
-  useEffect(() => {
-    testConnection();
-    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
-      const isGoogle =
-        !!firebaseUser &&
-        firebaseUser.providerData.some((p) => p.providerId === 'google.com');
-      if (firebaseUser && !isGoogle) {
-        logoutUser().catch(() => {});
-        setUser(null);
-        setAccess(null);
-      } else {
-        setUser(firebaseUser);
-        if (!firebaseUser) {
-          setAccess(null);
-        }
-      }
-      setAuthReady(true);
-    });
-    return unsub;
   }, []);
 
   const loadSharedData = useCallback(async () => {
@@ -121,27 +94,22 @@ function WorkspaceApp() {
     }
   }, [showToast]);
 
-  const loadUserAccess = useCallback(
-    async (currentUser: User) => {
-      try {
-        const ctx = await ensureUserAccess(currentUser);
-        setAccess(ctx);
-      } catch (err) {
-        showToast(formatAppError(err, 'Gagal memuat profil akun.'), 'error');
-      }
-    },
-    [showToast],
-  );
-
   useEffect(() => {
+    testConnection();
     loadSharedData();
   }, [loadSharedData]);
 
-  useEffect(() => {
-    if (authReady && user) {
-      loadUserAccess(user);
-    }
-  }, [authReady, user, loadUserAccess]);
+  const handleUnlockAdmin = () => {
+    setAdminSessionUnlocked(true);
+    setIsAdmin(true);
+    showToast('Mode Admin aktif. Menu Data Santri terbuka.');
+  };
+
+  const handleLockAdmin = () => {
+    setAdminSessionUnlocked(false);
+    setIsAdmin(false);
+    showToast('Mode Admin dikunci.');
+  };
 
   const todayCount = useMemo(() => {
     const today = getTodayLocalDate();
@@ -151,21 +119,6 @@ function WorkspaceApp() {
   const activeViolationPoints = useMemo(() => {
     return violations.reduce((sum, v) => sum + v.jumlahPelanggaran, 0);
   }, [violations]);
-
-  const handleQuickGoogleLogin = async () => {
-    setSigningIn(true);
-    try {
-      await loginWithGoogle();
-      showToast('Berhasil masuk dengan Google.');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (!msg.includes('popup-closed-by-user')) {
-        showToast('Gagal masuk dengan akun Google. Pastikan pop-up browser diizinkan.', 'error');
-      }
-    } finally {
-      setSigningIn(false);
-    }
-  };
 
   const handleDownloadExcelAll = () => {
     exportViolationsExcel(violations, students);
@@ -184,8 +137,7 @@ function WorkspaceApp() {
       setEditingRecord(null);
       setActiveTab('riwayat');
     } else {
-      const reporter = access?.profile.displayName || user?.displayName || 'Guru Piket';
-      await createViolation(user, reporter, payload);
+      await createViolation(isAdmin, isAdmin ? 'Admin Kurikulum' : 'Guru Piket', payload);
       showToast(`Pelanggaran ${payload.nama} (${payload.kelas}) berhasil disimpan.`);
     }
     const refreshed = await fetchViolations();
@@ -204,8 +156,8 @@ function WorkspaceApp() {
   };
 
   const handleDeleteViolation = async (record: ViolationRecord) => {
-    if (!user) {
-      showToast('Masuk dengan Google terlebih dahulu untuk menghapus catatan.', 'error');
+    if (!isAdmin) {
+      showToast('Masukkan password admin untuk menghapus catatan.', 'error');
       return;
     }
     try {
@@ -218,32 +170,32 @@ function WorkspaceApp() {
   };
 
   const handleImportStudents = async (inputs: StudentInput[], summaryLabel: string) => {
-    if (!user) {
-      showToast('Masuk dengan Google terlebih dahulu untuk mengelola Data Santri.', 'error');
+    if (!isAdmin) {
+      showToast('Masukkan password admin untuk mengelola Data Santri.', 'error');
       return;
     }
     const existingIds = new Set(students.map((s) => s.id));
-    const { created, updated } = await importStudentsBatch(user, inputs, existingIds);
+    const { created, updated } = await importStudentsBatch(inputs, existingIds);
     const refreshed = await fetchStudents();
     setStudents(refreshed);
     showToast(`Tersimpan di web: ${summaryLabel} (${created} baru, ${updated} diperbarui).`);
   };
 
   const handleSaveStudent = async (input: StudentInput, existingId?: string) => {
-    if (!user) {
-      showToast('Masuk dengan Google terlebih dahulu untuk mengelola Data Santri.', 'error');
+    if (!isAdmin) {
+      showToast('Masukkan password admin untuk mengelola Data Santri.', 'error');
       return;
     }
     const existingIds = new Set(students.map((s) => s.id));
-    await upsertStudent(user, input, existingId, existingIds);
+    await upsertStudent(input, existingId, existingIds);
     const refreshed = await fetchStudents();
     setStudents(refreshed);
     showToast(existingId ? 'Data santri diperbarui.' : 'Santri baru ditambahkan.');
   };
 
   const handleDeleteStudent = async (studentId: string) => {
-    if (!user) {
-      showToast('Masuk dengan Google terlebih dahulu untuk menghapus data santri.', 'error');
+    if (!isAdmin) {
+      showToast('Masukkan password admin untuk menghapus data santri.', 'error');
       return;
     }
     try {
@@ -256,8 +208,8 @@ function WorkspaceApp() {
   };
 
   const handleClearAllStudents = async () => {
-    if (!user) {
-      showToast('Masuk dengan Google terlebih dahulu untuk mengosongkan data santri.', 'error');
+    if (!isAdmin) {
+      showToast('Masukkan password admin untuk mengosongkan data santri.', 'error');
       return;
     }
     try {
@@ -276,7 +228,6 @@ function WorkspaceApp() {
   };
 
   const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeTab)!;
-  const isGoogleSignedIn = !!user;
 
   return (
     <div className="min-h-screen bg-[#F6F7F6] flex">
@@ -298,7 +249,7 @@ function WorkspaceApp() {
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
-            const locked = !!item.requiresGoogle && !isGoogleSignedIn;
+            const locked = !!item.requiresAdmin && !isAdmin;
             return (
               <button
                 key={item.id}
@@ -315,7 +266,7 @@ function WorkspaceApp() {
                   <span className="truncate">{item.label}</span>
                 </span>
                 {locked ? (
-                  <Lock className="w-3.5 h-3.5 text-[#8A968F] shrink-0" aria-label="Perlu login Google" />
+                  <Lock className="w-3.5 h-3.5 text-[#8A968F] shrink-0" aria-label="Perlu password admin" />
                 ) : item.id === 'riwayat' && violations.length > 0 ? (
                   <span className="text-xs font-mono tabular-nums text-[#5B6860]">
                     {violations.length}
@@ -331,25 +282,19 @@ function WorkspaceApp() {
         </nav>
 
         <div className="p-4 border-t border-[#E2E6E3] space-y-3">
-          {isGoogleSignedIn ? (
+          {isAdmin ? (
             <>
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-[#161E19] truncate">
-                  {access?.profile.displayName || user.displayName || 'Akun Google'}
-                </p>
-                {access && (
-                  <p className="text-xs text-[#0F5132] font-medium truncate mt-0.5">
-                    {ROLE_META[access.effectiveRole].label}
-                  </p>
-                )}
+              <div className="flex items-center gap-2 text-[#0F5132]">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <p className="text-xs font-semibold truncate">Mode Admin Aktif</p>
               </div>
               <button
                 type="button"
-                onClick={() => logoutUser()}
+                onClick={handleLockAdmin}
                 className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#526058] bg-[#F4F6F5] rounded-lg hover:bg-[#E7ECE9] hover:text-[#161E19] transition-colors cursor-pointer whitespace-nowrap"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                Keluar Google
+                <Lock className="w-3.5 h-3.5" />
+                Kunci Admin
               </button>
             </>
           ) : (
@@ -359,17 +304,16 @@ function WorkspaceApp() {
                   Akses Link Aktif
                 </p>
                 <p className="text-xs text-[#6B7A71] mt-0.5 leading-snug">
-                  Login Google hanya diperlukan untuk kelola Data Santri.
+                  Password admin hanya diperlukan untuk Data Santri.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={handleQuickGoogleLogin}
-                disabled={signingIn}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#0F5132] bg-[#EEF5F1] border border-[#C6DCCF] rounded-lg hover:bg-[#E1EEE7] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                onClick={() => selectTab('santri')}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#0F5132] bg-[#EEF5F1] border border-[#C6DCCF] rounded-lg hover:bg-[#E1EEE7] transition-colors cursor-pointer whitespace-nowrap"
               >
-                <LogIn className="w-3.5 h-3.5" />
-                {signingIn ? 'Menghubungkan...' : 'Login Google'}
+                <KeyRound className="w-3.5 h-3.5" />
+                Masuk Admin
               </button>
             </>
           )}
@@ -404,7 +348,7 @@ function WorkspaceApp() {
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
-                const locked = !!item.requiresGoogle && !isGoogleSignedIn;
+                const locked = !!item.requiresAdmin && !isAdmin;
                 return (
                   <button
                     key={item.id}
@@ -426,24 +370,23 @@ function WorkspaceApp() {
               })}
             </nav>
             <div className="p-4 border-t border-[#E2E6E3]">
-              {isGoogleSignedIn ? (
+              {isAdmin ? (
                 <button
                   type="button"
-                  onClick={() => logoutUser()}
+                  onClick={handleLockAdmin}
                   className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#526058] bg-[#F4F6F5] rounded-lg cursor-pointer"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Keluar Google
+                  <Lock className="w-3.5 h-3.5" />
+                  Kunci Admin
                 </button>
               ) : (
                 <button
                   type="button"
-                  onClick={handleQuickGoogleLogin}
-                  disabled={signingIn}
+                  onClick={() => selectTab('santri')}
                   className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#0F5132] bg-[#EEF5F1] border border-[#C6DCCF] rounded-lg cursor-pointer"
                 >
-                  <LogIn className="w-3.5 h-3.5" />
-                  {signingIn ? 'Menghubungkan...' : 'Login Google'}
+                  <KeyRound className="w-3.5 h-3.5" />
+                  Masuk Admin
                 </button>
               )}
             </div>
@@ -535,10 +478,7 @@ function WorkspaceApp() {
               {activeTab === 'riwayat' && (
                 <LogHistoryView
                   violations={violations}
-                  currentUserId={user?.uid || ''}
-                  isAdmin={!!access?.isAdmin}
-                  isAuthorizedTeacher={!!access?.isAuthorizedTeacher}
-                  isGoogleSignedIn={isGoogleSignedIn}
+                  isAdmin={isAdmin}
                   onEdit={(rec) => {
                     setEditingRecord(rec);
                     setActiveTab('catat');
@@ -553,11 +493,11 @@ function WorkspaceApp() {
                 <RecapView students={students} violations={violations} />
               )}
               {activeTab === 'santri' && (
-                isGoogleSignedIn ? (
+                isAdmin ? (
                   <StudentsView
                     students={students}
-                    currentUserId={user.uid}
-                    isAdmin={!!access?.isAdmin}
+                    currentUserId="admin_panel"
+                    isAdmin={isAdmin}
                     onImportStudents={handleImportStudents}
                     onSaveStudent={handleSaveStudent}
                     onDeleteStudent={handleDeleteStudent}
@@ -566,24 +506,9 @@ function WorkspaceApp() {
                   />
                 ) : (
                   <LoginView
-                    title="Login Google untuk Kelola Data Santri"
-                    description="Mengunggah Excel, menambah, mengubah, atau menghapus Data Santri memerlukan Login Google. Menu Catat Pelanggaran, Data Tercatat, dan Rekapitulasi tetap bisa digunakan tanpa login."
-                  />
-                )
-              )}
-              {activeTab === 'peran' && (
-                isGoogleSignedIn && access ? (
-                  <RolesView
-                    access={access}
-                    onProfileUpdated={async () => {
-                      await loadUserAccess(user);
-                    }}
-                    onNotify={showToast}
-                  />
-                ) : (
-                  <LoginView
-                    title="Login Google untuk Akses & Peran"
-                    description="Masuk menggunakan akun Google Anda untuk melihat peran aktif atau mengatur izin pengelolaan data."
+                    title="Password Admin untuk Data Santri"
+                    description="Masukkan password admin untuk mengunggah Excel, menambah, mengubah, atau menghapus Data Santri."
+                    onUnlock={handleUnlockAdmin}
                   />
                 )
               )}

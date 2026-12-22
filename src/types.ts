@@ -3,7 +3,7 @@ import type { Timestamp } from 'firebase/firestore';
 export type Jenjang = 'SMP' | 'SMA' | 'IL';
 export type ViolationStatus = 'tercatat' | 'dibina' | 'selesai';
 export type UserRole = 'admin' | 'guru';
-export type NavTab = 'catat' | 'riwayat' | 'rekap' | 'santri' | 'peran';
+export type NavTab = 'catat' | 'riwayat' | 'rekap' | 'santri';
 
 // Validation constants synchronized verbatim with firebase-blueprint.json & firestore.rules
 export const BLUEPRINT_LIMITS = {

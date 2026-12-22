@@ -1,9 +1,7 @@
-import type { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
   getDocs,
   limit,
   query,
@@ -19,122 +17,16 @@ import {
 } from '../firebase';
 import {
   BLUEPRINT_LIMITS,
-  BOOTSTRAPPED_ADMIN_EMAIL,
   clampStr,
   detectJenjang,
   makeSafeStudentDocId,
   makeSafeViolationDocId,
-  type AuthorizedTeacher,
   type StudentInput,
   type StudentRecord,
-  type UserProfile,
   type ViolationFormPayload,
   type ViolationRecord,
   type ViolationStatus,
 } from '../types';
-
-import {
-  resolveEffectiveRole,
-  type EffectiveRole,
-} from './roles';
-
-export interface AccessContext {
-  profile: UserProfile;
-  isAdmin: boolean;
-  isAuthorizedTeacher: boolean;
-  canAccessShared: boolean;
-  effectiveRole: EffectiveRole;
-}
-
-export interface AdminRecord {
-  id: string;
-  uid: string;
-  label: string;
-}
-
-export async function ensureUserAccess(user: User): Promise<AccessContext> {
-  const uid = user.uid;
-  const userRef = doc(db, 'users', uid);
-  const isBootstrapped =
-    user.emailVerified && user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
-
-  let existingProfile: UserProfile | null = null;
-  try {
-    const snap = await getDoc(userRef);
-    if (snap.exists()) {
-      existingProfile = snap.data() as UserProfile;
-    }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `users/${uid}`);
-  }
-
-  let isAdminFlag = isBootstrapped;
-  if (!isAdminFlag) {
-    try {
-      const adminSnap = await getDoc(doc(db, 'admins', uid));
-      isAdminFlag = adminSnap.exists();
-    } catch {
-      isAdminFlag = false;
-    }
-  }
-
-  let isTeacherFlag = false;
-  if (!isAdminFlag) {
-    try {
-      const teacherSnap = await getDoc(doc(db, 'teachers', uid));
-      isTeacherFlag = teacherSnap.exists();
-    } catch {
-      isTeacherFlag = false;
-    }
-  }
-
-  const displayName = clampStr(
-    user.displayName || user.email?.split('@')[0] || 'Guru',
-    BLUEPRINT_LIMITS.DISPLAY_NAME_MAX,
-  );
-  const email = clampStr(user.email || '', BLUEPRINT_LIMITS.EMAIL_MAX);
-
-  if (!existingProfile) {
-    const role = isBootstrapped ? 'admin' : 'guru';
-    try {
-      await setDoc(userRef, {
-        uid,
-        displayName,
-        email,
-        role,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      existingProfile = { uid, displayName, email, role };
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
-    }
-  } else if (isAdminFlag && existingProfile.role !== 'admin') {
-    try {
-      await updateDoc(userRef, {
-        role: 'admin',
-        updatedAt: serverTimestamp(),
-      });
-      existingProfile = { ...existingProfile, role: 'admin' };
-    } catch (error) {
-      // Keep UI usable even if a non-bootstrapped admin sync fails
-      console.warn('Gagal menyinkronkan peran admin pada profil:', error);
-    }
-  }
-
-  return {
-    profile: {
-      uid,
-      displayName: existingProfile?.displayName || displayName,
-      email: existingProfile?.email || email,
-      role: isAdminFlag ? 'admin' : existingProfile?.role || 'guru',
-    },
-    isAdmin: isAdminFlag,
-    isAuthorizedTeacher: isTeacherFlag,
-    canAccessShared: isAdminFlag || isTeacherFlag,
-    effectiveRole: resolveEffectiveRole(isAdminFlag, isTeacherFlag),
-  };
-}
 
 export async function fetchStudents(): Promise<StudentRecord[]> {
   const path = 'students';
@@ -167,7 +59,6 @@ export async function fetchViolations(): Promise<ViolationRecord[]> {
 }
 
 export async function upsertStudent(
-  user: User,
   input: StudentInput,
   existingId?: string,
   existingIds?: Set<string>,
@@ -204,7 +95,7 @@ export async function upsertStudent(
         kelas,
         jenjang,
         waliKelas,
-        ownerId: user.uid,
+        ownerId: 'admin_panel',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -219,7 +110,6 @@ export async function upsertStudent(
 }
 
 export async function importStudentsBatch(
-  user: User,
   inputs: StudentInput[],
   existingIds: Set<string>,
 ): Promise<{ created: number; updated: number }> {
@@ -254,7 +144,7 @@ export async function importStudentsBatch(
       } else {
         batch.set(ref, {
           ...payload,
-          ownerId: user.uid,
+          ownerId: 'admin_panel',
           createdAt: serverTimestamp(),
         });
         existingIds.add(docId);
@@ -335,7 +225,7 @@ function sanitizeViolationPayload(payload: ViolationFormPayload) {
 }
 
 export async function createViolation(
-  user: User | null,
+  isAdmin: boolean,
   pelaporNama: string,
   payload: ViolationFormPayload,
 ): Promise<string> {
@@ -346,9 +236,9 @@ export async function createViolation(
   try {
     await setDoc(doc(db, 'violations', docId), {
       ...clean,
-      ownerId: user ? user.uid : 'public_link',
+      ownerId: isAdmin ? 'admin_panel' : 'public_link',
       pelaporNama: clampStr(
-        pelaporNama || user?.displayName || 'Guru Piket',
+        pelaporNama || (isAdmin ? 'Admin Kurikulum' : 'Guru Piket'),
         BLUEPRINT_LIMITS.PELAPOR_MAX,
       ),
       createdAt: serverTimestamp(),
@@ -398,192 +288,5 @@ export async function deleteViolationById(violationId: string): Promise<void> {
     await deleteDoc(doc(db, 'violations', violationId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
-  }
-}
-
-export async function fetchAuthorizedTeachers(): Promise<AuthorizedTeacher[]> {
-  const path = 'teachers';
-  try {
-    const q = query(collection(db, path), limit(100));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<AuthorizedTeacher, 'id'>),
-    }));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export async function addAuthorizedTeacher(
-  adminUid: string,
-  teacherUid: string,
-  displayName: string,
-  jabatan: string,
-): Promise<void> {
-  const cleanUid = teacherUid.trim();
-  if (!BLUEPRINT_LIMITS.ID_PATTERN.test(cleanUid) || cleanUid.length > BLUEPRINT_LIMITS.ID_MAX) {
-    throw new Error('UID guru tidak valid. Pastikan hanya berisi huruf, angka, "_" atau "-".');
-  }
-  const path = `teachers/${cleanUid}`;
-  try {
-    await setDoc(doc(db, 'teachers', cleanUid), {
-      uid: cleanUid,
-      displayName: clampStr(displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX),
-      jabatan: clampStr(jabatan, BLUEPRINT_LIMITS.JABATAN_MAX),
-      addedBy: adminUid,
-      createdAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
-}
-
-export async function removeAuthorizedTeacher(teacherUid: string): Promise<void> {
-  const path = `teachers/${teacherUid}`;
-  try {
-    await deleteDoc(doc(db, 'teachers', teacherUid));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
-}
-
-export async function fetchAllUsers(): Promise<UserProfile[]> {
-  const path = 'users';
-  try {
-    const q = query(collection(db, path), limit(200));
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => d.data() as UserProfile)
-      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'id'));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export async function fetchAllAdmins(): Promise<AdminRecord[]> {
-  const path = 'admins';
-  try {
-    const q = query(collection(db, path), limit(100));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data() as Omit<AdminRecord, 'id'>;
-      return { id: d.id, uid: data.uid, label: data.label };
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export async function updateUserDisplayName(
-  userId: string,
-  displayName: string,
-): Promise<void> {
-  const cleanName = clampStr(displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX);
-  if (!cleanName) {
-    throw new Error('Nama tampilan tidak boleh kosong.');
-  }
-  const path = `users/${userId}`;
-  try {
-    await updateDoc(doc(db, 'users', userId), {
-      displayName: cleanName,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
-}
-
-export async function setUserAccessRole(params: {
-  adminUid: string;
-  targetUser: UserProfile;
-  nextRole: EffectiveRole;
-  jabatan: string;
-  isCurrentlyAdmin: boolean;
-  isCurrentlyTeacher: boolean;
-}): Promise<void> {
-  const {
-    adminUid,
-    targetUser,
-    nextRole,
-    jabatan,
-    isCurrentlyAdmin,
-    isCurrentlyTeacher,
-  } = params;
-
-  const targetUid = targetUser.uid;
-  if (!BLUEPRINT_LIMITS.ID_PATTERN.test(targetUid) || targetUid.length > BLUEPRINT_LIMITS.ID_MAX) {
-    throw new Error('UID pengguna tidak valid.');
-  }
-  if (
-    targetUser.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL &&
-    nextRole !== 'admin'
-  ) {
-    throw new Error('Peran administrator utama tidak dapat diturunkan.');
-  }
-
-  const batch = writeBatch(db);
-  const userRef = doc(db, 'users', targetUid);
-  const adminRef = doc(db, 'admins', targetUid);
-  const teacherRef = doc(db, 'teachers', targetUid);
-  const cleanName = clampStr(targetUser.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) || 'Guru';
-  const cleanJabatan = clampStr(jabatan, BLUEPRINT_LIMITS.JABATAN_MAX) || 'Guru Kurikulum';
-
-  if (nextRole === 'admin') {
-    if (isCurrentlyAdmin) {
-      batch.update(adminRef, { label: cleanName });
-    } else {
-      batch.set(adminRef, {
-        uid: targetUid,
-        label: cleanName,
-        createdAt: serverTimestamp(),
-      });
-    }
-    if (isCurrentlyTeacher) {
-      batch.delete(teacherRef);
-    }
-    batch.update(userRef, {
-      role: 'admin',
-      updatedAt: serverTimestamp(),
-    });
-  } else if (nextRole === 'guru_shared') {
-    if (isCurrentlyTeacher) {
-      batch.update(teacherRef, {
-        displayName: cleanName,
-        jabatan: cleanJabatan,
-      });
-    } else {
-      batch.set(teacherRef, {
-        uid: targetUid,
-        displayName: cleanName,
-        jabatan: cleanJabatan,
-        addedBy: adminUid,
-        createdAt: serverTimestamp(),
-      });
-    }
-    if (isCurrentlyAdmin) {
-      batch.delete(adminRef);
-    }
-    batch.update(userRef, {
-      role: 'guru',
-      updatedAt: serverTimestamp(),
-    });
-  } else {
-    if (isCurrentlyTeacher) {
-      batch.delete(teacherRef);
-    }
-    if (isCurrentlyAdmin) {
-      batch.delete(adminRef);
-    }
-    batch.update(userRef, {
-      role: 'guru',
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${targetUid}`);
   }
 }

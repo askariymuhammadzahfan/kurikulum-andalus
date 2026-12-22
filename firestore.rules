@@ -20,10 +20,8 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isGoogleVerified() {
-      return isSignedIn() &&
-        request.auth.token.email_verified == true &&
-        request.auth.token.firebase.sign_in_provider == 'google.com';
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
     }
 
     function isOwner(userId) {
@@ -34,17 +32,11 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isBootstrappedAdmin() {
-      return isGoogleVerified() && request.auth.token.email.lower() == 'askariymuhammadzahfan@gmail.com';
-    }
-
     function isAdmin() {
-      return isBootstrappedAdmin() ||
-        (isGoogleVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
-    }
-
-    function isAuthorizedTeacher() {
-      return isGoogleVerified() && exists(/databases/$(database)/documents/teachers/$(request.auth.uid));
+      return isVerified() && (
+        request.auth.token.email.lower() == 'askariymuhammadzahfan@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
     }
 
     function isValidDateString(val) {
@@ -68,38 +60,6 @@ service cloud.firestore {
     }
 
     // ---------- Validation Blueprints ----------
-    function isValidUserProfile(data, expectedUid) {
-      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
-        data.uid == expectedUid &&
-        isValidId(data.uid) &&
-        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
-        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
-        data.role is string && (data.role == 'admin' || data.role == 'guru') &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    function isValidAdminRecord(data, expectedUid) {
-      return data.keys().hasAll(['uid', 'label', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'label', 'createdAt']) &&
-        data.uid == expectedUid &&
-        isValidId(data.uid) &&
-        data.label is string && data.label.size() >= 1 && data.label.size() <= 120 &&
-        data.createdAt is timestamp;
-    }
-
-    function isValidTeacherRecord(data, expectedUid) {
-      return data.keys().hasAll(['uid', 'displayName', 'jabatan', 'addedBy', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'jabatan', 'addedBy', 'createdAt']) &&
-        data.uid == expectedUid &&
-        isValidId(data.uid) &&
-        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
-        data.jabatan is string && data.jabatan.size() <= 80 &&
-        data.addedBy is string && isValidId(data.addedBy) &&
-        data.createdAt is timestamp;
-    }
-
     function isValidStudent(data) {
       return data.keys().hasAll(['nis', 'nama', 'kelas', 'jenjang', 'waliKelas', 'ownerId', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['nis', 'nama', 'kelas', 'jenjang', 'waliKelas', 'ownerId', 'createdAt', 'updatedAt']) &&
@@ -162,98 +122,44 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // ---------- /users (PII isolated, Google Login only) ----------
+    // ---------- /users, /admins, /teachers (Keep locked for PII isolation) ----------
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isGoogleVerified() &&
-        isValidId(userId) &&
-        isOwner(userId) &&
-        isValidUserProfile(incoming(), userId) &&
-        incoming().email.lower() == request.auth.token.email.lower() &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        (incoming().role == 'guru' || isBootstrappedAdmin());
-      allow update: if isGoogleVerified() &&
-        isValidId(userId) &&
-        isValidUserProfile(incoming(), userId) &&
-        incoming().uid == existing().uid &&
-        incoming().email == existing().email &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt'])) ||
-          (isOwner(userId) && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
-        );
-      allow delete: if isValidId(userId) && isAdmin();
+      allow write: if false;
     }
 
-    // ---------- /admins (Google Login Admin only) ----------
     match /admins/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isGoogleVerified() &&
-        isValidId(userId) &&
-        isValidAdminRecord(incoming(), userId) &&
-        incoming().createdAt == request.time &&
-        isAdmin();
-      allow update: if isGoogleVerified() &&
-        isValidId(userId) &&
-        isValidAdminRecord(incoming(), userId) &&
-        incoming().uid == existing().uid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['label']) &&
-        isAdmin();
-      allow delete: if isValidId(userId) && isAdmin();
+      allow write: if false;
     }
 
-    // ---------- /teachers (Google Login Admin only) ----------
     match /teachers/{teacherId} {
       allow get: if isSignedIn() && isValidId(teacherId) && (isOwner(teacherId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isGoogleVerified() &&
-        isValidId(teacherId) &&
-        isValidTeacherRecord(incoming(), teacherId) &&
-        incoming().addedBy == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        isAdmin();
-      allow update: if isGoogleVerified() &&
-        isValidId(teacherId) &&
-        isValidTeacherRecord(incoming(), teacherId) &&
-        incoming().uid == existing().uid &&
-        incoming().addedBy == existing().addedBy &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'jabatan']) &&
-        isAdmin();
-      allow delete: if isValidId(teacherId) && isAdmin();
+      allow write: if false;
     }
 
-    // ---------- /students (Public read for link autocomplete; Google Login required for all writes) ----------
+    // ---------- /students (No Google Login required; strictly validated schema & server timestamps) ----------
     match /students/{studentId} {
       allow get: if isValidId(studentId);
       allow list: if request.query.limit <= 1000;
-      allow create: if isGoogleVerified() &&
-        isValidId(studentId) &&
+      allow create: if isValidId(studentId) &&
         isValidStudent(incoming()) &&
-        incoming().ownerId == request.auth.uid &&
+        incoming().ownerId == 'admin_panel' &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isGoogleVerified() &&
-        isValidId(studentId) &&
+      allow update: if isValidId(studentId) &&
         isValidStudent(incoming()) &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['nis', 'nama', 'kelas', 'jenjang', 'waliKelas', 'updatedAt'])) ||
-          ((existing().ownerId == request.auth.uid || isAuthorizedTeacher()) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['nis', 'nama', 'kelas', 'jenjang', 'waliKelas', 'updatedAt']))
-        );
-      allow delete: if isGoogleVerified() && isValidId(studentId) &&
-        (isAdmin() || existing().ownerId == request.auth.uid);
+        incoming().diff(existing()).affectedKeys().hasOnly(['nis', 'nama', 'kelas', 'jenjang', 'waliKelas', 'updatedAt']);
+      allow delete: if isValidId(studentId);
     }
 
-    // ---------- /violations (Anyone with the link can read, create, and update active logs; delete requires Google Login) ----------
+    // ---------- /violations (Link access for recording/reading/updating; strictly validated schema & server timestamps) ----------
     match /violations/{violationId} {
       allow get: if isValidId(violationId);
       allow list: if request.query.limit <= 1000;
@@ -261,38 +167,22 @@ service cloud.firestore {
         isValidViolation(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (
-          (isGoogleVerified() && incoming().ownerId == request.auth.uid) ||
-          (!isSignedIn() && incoming().ownerId == 'public_link')
-        );
+        (incoming().ownerId == 'public_link' || incoming().ownerId == 'admin_panel');
       allow update: if isValidId(violationId) &&
         isValidViolation(incoming()) &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'tanggal', 'nis', 'nama', 'kelas', 'jenjang', 'waliKelas',
-            'v1_seragamAtas', 'a1_seragamAtas',
-            'v2_celanaSeragam', 'a2_celanaSeragam',
-            'v3_sepatuKausKaki', 'a3_sepatuKausKaki',
-            'v4_songkokHitam', 'a4_songkokHitam',
-            'v5_rambutRapih', 'a5_rambutRapih',
-            'jumlahPelanggaran', 'catatan', 'status', 'pelaporNama', 'updatedAt'
-          ])) ||
-          (existing().status != 'selesai' &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'tanggal', 'nis', 'nama', 'kelas', 'jenjang', 'waliKelas',
-              'v1_seragamAtas', 'a1_seragamAtas',
-              'v2_celanaSeragam', 'a2_celanaSeragam',
-              'v3_sepatuKausKaki', 'a3_sepatuKausKaki',
-              'v4_songkokHitam', 'a4_songkokHitam',
-              'v5_rambutRapih', 'a5_rambutRapih',
-              'jumlahPelanggaran', 'catatan', 'status', 'pelaporNama', 'updatedAt'
-            ]))
-        );
-      allow delete: if isGoogleVerified() && isValidId(violationId) &&
-        (isAdmin() || (existing().ownerId == request.auth.uid && existing().status != 'selesai'));
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'tanggal', 'nis', 'nama', 'kelas', 'jenjang', 'waliKelas',
+          'v1_seragamAtas', 'a1_seragamAtas',
+          'v2_celanaSeragam', 'a2_celanaSeragam',
+          'v3_sepatuKausKaki', 'a3_sepatuKausKaki',
+          'v4_songkokHitam', 'a4_songkokHitam',
+          'v5_rambutRapih', 'a5_rambutRapih',
+          'jumlahPelanggaran', 'catatan', 'status', 'pelaporNama', 'updatedAt'
+        ]);
+      allow delete: if isValidId(violationId);
     }
   }
 }
