@@ -10,6 +10,7 @@ import {
   type ViolationRecord,
   type ViolationStatus,
 } from '../types';
+import { formatAppError } from '../utils/errorMessage';
 
 interface ViolationFormViewProps {
   students: StudentRecord[];
@@ -224,7 +225,7 @@ export function ViolationFormView({
         handleReset();
       }
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Gagal menyimpan catatan.');
+      setFormError(formatAppError(err, 'Gagal menyimpan catatan.'));
     } finally {
       setSubmitting(false);
     }

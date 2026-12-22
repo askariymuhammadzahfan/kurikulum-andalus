@@ -15,6 +15,7 @@ import firebaseConfig from '../firebase-applet-config.json';
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+auth.languageCode = 'id';
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -82,7 +83,6 @@ export async function testConnection(): Promise<boolean> {
       console.error('Koneksi Firebase terputus. Periksa konfigurasi Firebase.');
       return false;
     }
-    // Permission denied simply confirms server reachability under default-deny rules
     return true;
   }
 }

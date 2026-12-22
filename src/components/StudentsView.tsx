@@ -19,6 +19,7 @@ import {
   parseStudentsFromPaste,
   parseStudentsFromWorkbook,
 } from '../utils/excel';
+import { formatAppError } from '../utils/errorMessage';
 
 interface StudentsViewProps {
   students: StudentRecord[];
@@ -116,7 +117,7 @@ export function StudentsView({
       await onImportStudents(cleanOnlyNamaKelas, summary);
     } catch (err) {
       onNotify(
-        err instanceof Error ? err.message : 'Gagal membaca file Excel.',
+        formatAppError(err, 'Gagal membaca file Excel.'),
         'error',
       );
     } finally {
@@ -139,6 +140,8 @@ export function StudentsView({
       }
       await onImportStudents(parsed, `${parsed.length} santri`);
       setPasteText('');
+    } catch (err) {
+      onNotify(formatAppError(err, 'Gagal menyimpan daftar santri.'), 'error');
     } finally {
       setSavingBatch(false);
     }
@@ -180,6 +183,8 @@ export function StudentsView({
       );
       setFormOpen(false);
       setEditingId(null);
+    } catch (err) {
+      onNotify(formatAppError(err, 'Gagal menyimpan data santri.'), 'error');
     } finally {
       setSavingStudent(false);
     }

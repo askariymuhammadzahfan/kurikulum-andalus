@@ -6,12 +6,15 @@ import {
   ClipboardList,
   Download,
   FileSpreadsheet,
+  Lock,
+  LogIn,
   LogOut,
   Menu,
+  ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
-import { auth, logoutUser, testConnection } from './firebase';
+import { auth, loginWithGoogle, logoutUser, testConnection } from './firebase';
 import {
   getTodayLocalDate,
   type NavTab,
@@ -22,6 +25,7 @@ import {
   type ViolationStatus,
 } from './types';
 import { exportViolationsExcel } from './utils/excel';
+import { formatAppError } from './utils/errorMessage';
 import {
   createViolation,
   deleteStudentById,
@@ -43,12 +47,15 @@ import { ViolationFormView } from './components/ViolationFormView';
 import { LogHistoryView } from './components/LogHistoryView';
 import { RecapView } from './components/RecapView';
 import { StudentsView } from './components/StudentsView';
+import { RolesView } from './components/RolesView';
+import { ROLE_META } from './utils/roles';
 
-const NAV_ITEMS: { id: NavTab; label: string; icon: typeof ClipboardList }[] = [
+const NAV_ITEMS: { id: NavTab; label: string; icon: typeof ClipboardList; requiresGoogle?: boolean }[] = [
   { id: 'catat', label: 'Catat Pelanggaran', icon: ClipboardList },
   { id: 'riwayat', label: 'Data Tercatat', icon: FileSpreadsheet },
   { id: 'rekap', label: 'Rekapitulasi', icon: BarChart3 },
-  { id: 'santri', label: 'Data Santri', icon: Users },
+  { id: 'santri', label: 'Data Santri', icon: Users, requiresGoogle: true },
+  { id: 'peran', label: 'Akses & Peran', icon: ShieldCheck, requiresGoogle: true },
 ];
 
 interface ToastState {
@@ -62,10 +69,11 @@ function WorkspaceApp() {
   const [access, setAccess] = useState<AccessContext | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('catat');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
 
   const [students, setStudents] = useState<StudentRecord[]>([]);
   const [violations, setViolations] = useState<ViolationRecord[]>([]);
-  const [dataLoading, setDataLoading] = useState(false);
+  const [dataLoading, setDataLoading] = useState(true);
   const [editingRecord, setEditingRecord] = useState<ViolationRecord | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
 
@@ -79,44 +87,61 @@ function WorkspaceApp() {
   useEffect(() => {
     testConnection();
     const unsub = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setAuthReady(true);
-      if (!firebaseUser) {
+      const isGoogle =
+        !!firebaseUser &&
+        firebaseUser.providerData.some((p) => p.providerId === 'google.com');
+      if (firebaseUser && !isGoogle) {
+        logoutUser().catch(() => {});
+        setUser(null);
         setAccess(null);
-        setStudents([]);
-        setViolations([]);
+      } else {
+        setUser(firebaseUser);
+        if (!firebaseUser) {
+          setAccess(null);
+        }
       }
+      setAuthReady(true);
     });
     return unsub;
   }, []);
 
-  const loadWorkspaceData = useCallback(async (currentUser: User) => {
+  const loadSharedData = useCallback(async () => {
     setDataLoading(true);
     try {
-      const ctx = await ensureUserAccess(currentUser);
-      setAccess(ctx);
-
       const [stuList, logList] = await Promise.all([
-        fetchStudents(currentUser, ctx.canAccessShared),
-        fetchViolations(currentUser, ctx.canAccessShared),
+        fetchStudents(),
+        fetchViolations(),
       ]);
       setStudents(stuList);
       setViolations(logList);
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Gagal memuat data dari cloud.',
-        'error',
-      );
+      showToast(formatAppError(err, 'Gagal memuat data dari cloud.'), 'error');
     } finally {
       setDataLoading(false);
     }
   }, [showToast]);
 
+  const loadUserAccess = useCallback(
+    async (currentUser: User) => {
+      try {
+        const ctx = await ensureUserAccess(currentUser);
+        setAccess(ctx);
+      } catch (err) {
+        showToast(formatAppError(err, 'Gagal memuat profil akun.'), 'error');
+      }
+    },
+    [showToast],
+  );
+
+  useEffect(() => {
+    loadSharedData();
+  }, [loadSharedData]);
+
   useEffect(() => {
     if (authReady && user) {
-      loadWorkspaceData(user);
+      loadUserAccess(user);
     }
-  }, [authReady, user, loadWorkspaceData]);
+  }, [authReady, user, loadUserAccess]);
 
   const todayCount = useMemo(() => {
     const today = getTodayLocalDate();
@@ -126,6 +151,21 @@ function WorkspaceApp() {
   const activeViolationPoints = useMemo(() => {
     return violations.reduce((sum, v) => sum + v.jumlahPelanggaran, 0);
   }, [violations]);
+
+  const handleQuickGoogleLogin = async () => {
+    setSigningIn(true);
+    try {
+      await loginWithGoogle();
+      showToast('Berhasil masuk dengan Google.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg.includes('popup-closed-by-user')) {
+        showToast('Gagal masuk dengan akun Google. Pastikan pop-up browser diizinkan.', 'error');
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  };
 
   const handleDownloadExcelAll = () => {
     exportViolationsExcel(violations, students);
@@ -138,64 +178,95 @@ function WorkspaceApp() {
   };
 
   const handleSaveViolation = async (payload: ViolationFormPayload, editId?: string) => {
-    if (!user || !access) return;
     if (editId) {
       await updateViolation(editId, payload);
       showToast('Perubahan catatan pelanggaran disimpan.');
       setEditingRecord(null);
       setActiveTab('riwayat');
     } else {
-      await createViolation(user, access.profile.displayName, payload);
+      const reporter = access?.profile.displayName || user?.displayName || 'Guru Piket';
+      await createViolation(user, reporter, payload);
       showToast(`Pelanggaran ${payload.nama} (${payload.kelas}) berhasil disimpan.`);
     }
-    const refreshed = await fetchViolations(user, access.canAccessShared);
+    const refreshed = await fetchViolations();
     setViolations(refreshed);
   };
 
   const handleStatusChange = async (id: string, status: ViolationStatus) => {
-    if (!user || !access) return;
-    await updateViolationStatus(id, status);
-    const refreshed = await fetchViolations(user, access.canAccessShared);
-    setViolations(refreshed);
-    showToast('Status penanganan diperbarui.');
+    try {
+      await updateViolationStatus(id, status);
+      const refreshed = await fetchViolations();
+      setViolations(refreshed);
+      showToast('Status penanganan diperbarui.');
+    } catch (err) {
+      showToast(formatAppError(err, 'Gagal memperbarui status penanganan.'), 'error');
+    }
   };
 
   const handleDeleteViolation = async (record: ViolationRecord) => {
-    if (!user || !access) return;
-    await deleteViolationById(record.id);
-    setViolations((prev) => prev.filter((v) => v.id !== record.id));
-    showToast(`Catatan ${record.nama} dihapus.`);
+    if (!user) {
+      showToast('Masuk dengan Google terlebih dahulu untuk menghapus catatan.', 'error');
+      return;
+    }
+    try {
+      await deleteViolationById(record.id);
+      setViolations((prev) => prev.filter((v) => v.id !== record.id));
+      showToast(`Catatan ${record.nama} dihapus.`);
+    } catch (err) {
+      showToast(formatAppError(err, 'Gagal menghapus catatan pelanggaran.'), 'error');
+    }
   };
 
   const handleImportStudents = async (inputs: StudentInput[], summaryLabel: string) => {
-    if (!user || !access) return;
+    if (!user) {
+      showToast('Masuk dengan Google terlebih dahulu untuk mengelola Data Santri.', 'error');
+      return;
+    }
     const existingIds = new Set(students.map((s) => s.id));
     const { created, updated } = await importStudentsBatch(user, inputs, existingIds);
-    const refreshed = await fetchStudents(user, access.canAccessShared);
+    const refreshed = await fetchStudents();
     setStudents(refreshed);
     showToast(`Tersimpan di web: ${summaryLabel} (${created} baru, ${updated} diperbarui).`);
   };
 
   const handleSaveStudent = async (input: StudentInput, existingId?: string) => {
-    if (!user || !access) return;
-    await upsertStudent(user, input, existingId);
-    const refreshed = await fetchStudents(user, access.canAccessShared);
+    if (!user) {
+      showToast('Masuk dengan Google terlebih dahulu untuk mengelola Data Santri.', 'error');
+      return;
+    }
+    const existingIds = new Set(students.map((s) => s.id));
+    await upsertStudent(user, input, existingId, existingIds);
+    const refreshed = await fetchStudents();
     setStudents(refreshed);
     showToast(existingId ? 'Data santri diperbarui.' : 'Santri baru ditambahkan.');
   };
 
   const handleDeleteStudent = async (studentId: string) => {
-    if (!user || !access) return;
-    await deleteStudentById(studentId);
-    setStudents((prev) => prev.filter((s) => s.id !== studentId));
-    showToast('Data santri dihapus.');
+    if (!user) {
+      showToast('Masuk dengan Google terlebih dahulu untuk menghapus data santri.', 'error');
+      return;
+    }
+    try {
+      await deleteStudentById(studentId);
+      setStudents((prev) => prev.filter((s) => s.id !== studentId));
+      showToast('Data santri dihapus.');
+    } catch (err) {
+      showToast(formatAppError(err, 'Gagal menghapus data santri.'), 'error');
+    }
   };
 
   const handleClearAllStudents = async () => {
-    if (!user || !access) return;
-    await deleteStudentsBatch(students.map((s) => s.id));
-    setStudents([]);
-    showToast('Daftar santri berhasil dikosongkan.');
+    if (!user) {
+      showToast('Masuk dengan Google terlebih dahulu untuk mengosongkan data santri.', 'error');
+      return;
+    }
+    try {
+      await deleteStudentsBatch(students.map((s) => s.id));
+      setStudents([]);
+      showToast('Daftar santri berhasil dikosongkan.');
+    } catch (err) {
+      showToast(formatAppError(err, 'Gagal mengosongkan daftar santri.'), 'error');
+    }
   };
 
   const selectTab = (tab: NavTab) => {
@@ -204,22 +275,8 @@ function WorkspaceApp() {
     if (tab !== 'catat') setEditingRecord(null);
   };
 
-  if (!authReady) {
-    return (
-      <div className="min-h-screen bg-[#F6F7F6] flex items-center justify-center">
-        <div className="flex items-center gap-3 text-sm text-[#526058]">
-          <LogoMark className="w-7 h-7" />
-          <span>Memuat aplikasi Al Andalus...</span>
-        </div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return <LoginView />;
-  }
-
   const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeTab)!;
+  const isGoogleSignedIn = !!user;
 
   return (
     <div className="min-h-screen bg-[#F6F7F6] flex">
@@ -241,6 +298,7 @@ function WorkspaceApp() {
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
+            const locked = !!item.requiresGoogle && !isGoogleSignedIn;
             return (
               <button
                 key={item.id}
@@ -252,37 +310,69 @@ function WorkspaceApp() {
                     : 'text-[#435048] hover:bg-[#F4F6F5] hover:text-[#161E19]'
                 }`}
               >
-                <span className="flex items-center gap-2.5">
+                <span className="flex items-center gap-2.5 min-w-0">
                   <Icon className="w-4 h-4 shrink-0" />
-                  <span>{item.label}</span>
+                  <span className="truncate">{item.label}</span>
                 </span>
-                {item.id === 'riwayat' && violations.length > 0 && (
+                {locked ? (
+                  <Lock className="w-3.5 h-3.5 text-[#8A968F] shrink-0" aria-label="Perlu login Google" />
+                ) : item.id === 'riwayat' && violations.length > 0 ? (
                   <span className="text-xs font-mono tabular-nums text-[#5B6860]">
                     {violations.length}
                   </span>
-                )}
-                {item.id === 'santri' && students.length > 0 && (
+                ) : item.id === 'santri' && students.length > 0 ? (
                   <span className="text-xs font-mono tabular-nums text-[#5B6860]">
                     {students.length}
                   </span>
-                )}
+                ) : null}
               </button>
             );
           })}
         </nav>
 
         <div className="p-4 border-t border-[#E2E6E3] space-y-3">
-          <p className="text-sm font-medium text-[#161E19] truncate">
-            {access?.profile.displayName || user.displayName || 'Akun'}
-          </p>
-          <button
-            type="button"
-            onClick={() => logoutUser()}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#526058] bg-[#F4F6F5] rounded-lg hover:bg-[#E7ECE9] hover:text-[#161E19] transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Keluar
-          </button>
+          {isGoogleSignedIn ? (
+            <>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[#161E19] truncate">
+                  {access?.profile.displayName || user.displayName || 'Akun Google'}
+                </p>
+                {access && (
+                  <p className="text-xs text-[#0F5132] font-medium truncate mt-0.5">
+                    {ROLE_META[access.effectiveRole].label}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => logoutUser()}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#526058] bg-[#F4F6F5] rounded-lg hover:bg-[#E7ECE9] hover:text-[#161E19] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Keluar Google
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-[#161E19]">
+                  Akses Link Aktif
+                </p>
+                <p className="text-xs text-[#6B7A71] mt-0.5 leading-snug">
+                  Login Google hanya diperlukan untuk kelola Data Santri.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleQuickGoogleLogin}
+                disabled={signingIn}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#0F5132] bg-[#EEF5F1] border border-[#C6DCCF] rounded-lg hover:bg-[#E1EEE7] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                {signingIn ? 'Menghubungkan...' : 'Login Google'}
+              </button>
+            </>
+          )}
         </div>
       </aside>
 
@@ -314,6 +404,7 @@ function WorkspaceApp() {
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
+                const locked = !!item.requiresGoogle && !isGoogleSignedIn;
                 return (
                   <button
                     key={item.id}
@@ -329,19 +420,32 @@ function WorkspaceApp() {
                       <Icon className="w-4 h-4 shrink-0" />
                       {item.label}
                     </span>
+                    {locked && <Lock className="w-3.5 h-3.5 text-[#8A968F]" />}
                   </button>
                 );
               })}
             </nav>
             <div className="p-4 border-t border-[#E2E6E3]">
-              <button
-                type="button"
-                onClick={() => logoutUser()}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#526058] bg-[#F4F6F5] rounded-lg cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Keluar
-              </button>
+              {isGoogleSignedIn ? (
+                <button
+                  type="button"
+                  onClick={() => logoutUser()}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#526058] bg-[#F4F6F5] rounded-lg cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Keluar Google
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleQuickGoogleLogin}
+                  disabled={signingIn}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-[#0F5132] bg-[#EEF5F1] border border-[#C6DCCF] rounded-lg cursor-pointer"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  {signingIn ? 'Menghubungkan...' : 'Login Google'}
+                </button>
+              )}
             </div>
           </aside>
         </div>
@@ -431,9 +535,10 @@ function WorkspaceApp() {
               {activeTab === 'riwayat' && (
                 <LogHistoryView
                   violations={violations}
-                  currentUserId={user.uid}
+                  currentUserId={user?.uid || ''}
                   isAdmin={!!access?.isAdmin}
                   isAuthorizedTeacher={!!access?.isAuthorizedTeacher}
+                  isGoogleSignedIn={isGoogleSignedIn}
                   onEdit={(rec) => {
                     setEditingRecord(rec);
                     setActiveTab('catat');
@@ -448,16 +553,39 @@ function WorkspaceApp() {
                 <RecapView students={students} violations={violations} />
               )}
               {activeTab === 'santri' && (
-                <StudentsView
-                  students={students}
-                  currentUserId={user.uid}
-                  isAdmin={!!access?.isAdmin}
-                  onImportStudents={handleImportStudents}
-                  onSaveStudent={handleSaveStudent}
-                  onDeleteStudent={handleDeleteStudent}
-                  onClearAllStudents={handleClearAllStudents}
-                  onNotify={showToast}
-                />
+                isGoogleSignedIn ? (
+                  <StudentsView
+                    students={students}
+                    currentUserId={user.uid}
+                    isAdmin={!!access?.isAdmin}
+                    onImportStudents={handleImportStudents}
+                    onSaveStudent={handleSaveStudent}
+                    onDeleteStudent={handleDeleteStudent}
+                    onClearAllStudents={handleClearAllStudents}
+                    onNotify={showToast}
+                  />
+                ) : (
+                  <LoginView
+                    title="Login Google untuk Kelola Data Santri"
+                    description="Mengunggah Excel, menambah, mengubah, atau menghapus Data Santri memerlukan Login Google. Menu Catat Pelanggaran, Data Tercatat, dan Rekapitulasi tetap bisa digunakan tanpa login."
+                  />
+                )
+              )}
+              {activeTab === 'peran' && (
+                isGoogleSignedIn && access ? (
+                  <RolesView
+                    access={access}
+                    onProfileUpdated={async () => {
+                      await loadUserAccess(user);
+                    }}
+                    onNotify={showToast}
+                  />
+                ) : (
+                  <LoginView
+                    title="Login Google untuk Akses & Peran"
+                    description="Masuk menggunakan akun Google Anda untuk melihat peran aktif atau mengatur izin pengelolaan data."
+                  />
+                )
               )}
             </>
           )}

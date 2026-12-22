@@ -20,8 +20,10 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+    function isGoogleVerified() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.firebase.sign_in_provider == 'google.com';
     }
 
     function isOwner(userId) {
@@ -33,16 +35,16 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'askariymuhammadzahfan@gmail.com';
+      return isGoogleVerified() && request.auth.token.email.lower() == 'askariymuhammadzahfan@gmail.com';
     }
 
     function isAdmin() {
       return isBootstrappedAdmin() ||
-        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+        (isGoogleVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
     function isAuthorizedTeacher() {
-      return isVerified() && exists(/databases/$(database)/documents/teachers/$(request.auth.uid));
+      return isGoogleVerified() && exists(/databases/$(database)/documents/teachers/$(request.auth.uid));
     }
 
     function isValidDateString(val) {
@@ -160,19 +162,19 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    // ---------- /users (PII isolated) ----------
+    // ---------- /users (PII isolated, Google Login only) ----------
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isVerified() &&
+      allow create: if isGoogleVerified() &&
         isValidId(userId) &&
         isOwner(userId) &&
         isValidUserProfile(incoming(), userId) &&
-        incoming().email == request.auth.token.email &&
+        incoming().email.lower() == request.auth.token.email.lower() &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (incoming().role == 'guru' || isBootstrappedAdmin());
-      allow update: if isVerified() &&
+      allow update: if isGoogleVerified() &&
         isValidId(userId) &&
         isValidUserProfile(incoming(), userId) &&
         incoming().uid == existing().uid &&
@@ -186,16 +188,16 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // ---------- /admins ----------
+    // ---------- /admins (Google Login Admin only) ----------
     match /admins/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isVerified() &&
+      allow create: if isGoogleVerified() &&
         isValidId(userId) &&
         isValidAdminRecord(incoming(), userId) &&
         incoming().createdAt == request.time &&
         isAdmin();
-      allow update: if isVerified() &&
+      allow update: if isGoogleVerified() &&
         isValidId(userId) &&
         isValidAdminRecord(incoming(), userId) &&
         incoming().uid == existing().uid &&
@@ -205,17 +207,17 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // ---------- /teachers ----------
+    // ---------- /teachers (Google Login Admin only) ----------
     match /teachers/{teacherId} {
       allow get: if isSignedIn() && isValidId(teacherId) && (isOwner(teacherId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isVerified() &&
+      allow create: if isGoogleVerified() &&
         isValidId(teacherId) &&
         isValidTeacherRecord(incoming(), teacherId) &&
         incoming().addedBy == request.auth.uid &&
         incoming().createdAt == request.time &&
         isAdmin();
-      allow update: if isVerified() &&
+      allow update: if isGoogleVerified() &&
         isValidId(teacherId) &&
         isValidTeacherRecord(incoming(), teacherId) &&
         incoming().uid == existing().uid &&
@@ -226,19 +228,17 @@ service cloud.firestore {
       allow delete: if isValidId(teacherId) && isAdmin();
     }
 
-    // ---------- /students ----------
+    // ---------- /students (Public read for link autocomplete; Google Login required for all writes) ----------
     match /students/{studentId} {
-      allow get: if isSignedIn() && isValidId(studentId) &&
-        (existing().ownerId == request.auth.uid || isAdmin() || isAuthorizedTeacher());
-      allow list: if isSignedIn() &&
-        (existing().ownerId == request.auth.uid || isAdmin() || isAuthorizedTeacher());
-      allow create: if isVerified() &&
+      allow get: if isValidId(studentId);
+      allow list: if request.query.limit <= 1000;
+      allow create: if isGoogleVerified() &&
         isValidId(studentId) &&
         isValidStudent(incoming()) &&
         incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isVerified() &&
+      allow update: if isGoogleVerified() &&
         isValidId(studentId) &&
         isValidStudent(incoming()) &&
         incoming().ownerId == existing().ownerId &&
@@ -249,24 +249,23 @@ service cloud.firestore {
           ((existing().ownerId == request.auth.uid || isAuthorizedTeacher()) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['nis', 'nama', 'kelas', 'jenjang', 'waliKelas', 'updatedAt']))
         );
-      allow delete: if isVerified() && isValidId(studentId) &&
+      allow delete: if isGoogleVerified() && isValidId(studentId) &&
         (isAdmin() || existing().ownerId == request.auth.uid);
     }
 
-    // ---------- /violations ----------
+    // ---------- /violations (Anyone with the link can read, create, and update active logs; delete requires Google Login) ----------
     match /violations/{violationId} {
-      allow get: if isSignedIn() && isValidId(violationId) &&
-        (existing().ownerId == request.auth.uid || isAdmin() || isAuthorizedTeacher());
-      allow list: if isSignedIn() &&
-        (existing().ownerId == request.auth.uid || isAdmin() || isAuthorizedTeacher());
-      allow create: if isVerified() &&
-        isValidId(violationId) &&
+      allow get: if isValidId(violationId);
+      allow list: if request.query.limit <= 1000;
+      allow create: if isValidId(violationId) &&
         isValidViolation(incoming()) &&
-        incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-      allow update: if isVerified() &&
-        isValidId(violationId) &&
+        incoming().updatedAt == request.time &&
+        (
+          (isGoogleVerified() && incoming().ownerId == request.auth.uid) ||
+          (!isSignedIn() && incoming().ownerId == 'public_link')
+        );
+      allow update: if isValidId(violationId) &&
         isValidViolation(incoming()) &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
@@ -281,8 +280,7 @@ service cloud.firestore {
             'v5_rambutRapih', 'a5_rambutRapih',
             'jumlahPelanggaran', 'catatan', 'status', 'pelaporNama', 'updatedAt'
           ])) ||
-          ((existing().ownerId == request.auth.uid || isAuthorizedTeacher()) &&
-            existing().status != 'selesai' &&
+          (existing().status != 'selesai' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'tanggal', 'nis', 'nama', 'kelas', 'jenjang', 'waliKelas',
               'v1_seragamAtas', 'a1_seragamAtas',
@@ -290,10 +288,10 @@ service cloud.firestore {
               'v3_sepatuKausKaki', 'a3_sepatuKausKaki',
               'v4_songkokHitam', 'a4_songkokHitam',
               'v5_rambutRapih', 'a5_rambutRapih',
-              'jumlahPelanggaran', 'catatan', 'status', 'updatedAt'
+              'jumlahPelanggaran', 'catatan', 'status', 'pelaporNama', 'updatedAt'
             ]))
         );
-      allow delete: if isVerified() && isValidId(violationId) &&
+      allow delete: if isGoogleVerified() && isValidId(violationId) &&
         (isAdmin() || (existing().ownerId == request.auth.uid && existing().status != 'selesai'));
     }
   }

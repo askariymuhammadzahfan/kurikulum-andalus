@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { formatAppError } from '../utils/errorMessage';
 
 interface State {
   hasError: boolean;
@@ -10,22 +11,10 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   state: State = { hasError: false, message: '' };
 
   static getDerivedStateFromError(error: Error): State {
-    let message = 'Terjadi gangguan tak terduga pada aplikasi.';
-    try {
-      const parsed = JSON.parse(error.message);
-      if (parsed && typeof parsed.error === 'string') {
-        if (parsed.error.toLowerCase().includes('quota')) {
-          message = 'Kuota harian database Firestore sedang penuh. Silakan coba lagi besok setelah kuota diperbarui.';
-        } else if (parsed.error.toLowerCase().includes('permission')) {
-          message = `Akses ditolak untuk operasi ${parsed.operationType || 'data'} pada ${parsed.path || 'koleksi'}. Pastikan akun Google Anda sudah terverifikasi dan memiliki izin.`;
-        } else {
-          message = parsed.error;
-        }
-      }
-    } catch {
-      if (error.message) message = error.message;
-    }
-    return { hasError: true, message };
+    return {
+      hasError: true,
+      message: formatAppError(error, 'Terjadi gangguan tak terduga pada aplikasi.'),
+    };
   }
 
   render() {
